@@ -39,8 +39,9 @@ app.config['SECRET_KEY'] = os.environ.get(
     'SECRET_KEY', 'fc-dev-key-change-in-production'
 )
 
-# Temporary writable storage for Vercel
-DATA_DIR = '/tmp/facultyconnect'
+# Persistent storage. On Render, attach a Disk mounted at /var/data and set
+# DATA_DIR=/var/data. Locally it falls back to ./data next to app.py.
+DATA_DIR = os.environ.get('DATA_DIR') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
 os.makedirs(DATA_DIR, exist_ok=True)
 
 app.config['DATABASE'] = os.path.join(DATA_DIR, 'faculty.db')
@@ -108,7 +109,7 @@ def get_db():
             pdb = get_platform_db()
             row = pdb.execute('SELECT is_detached FROM faculty WHERE id = ?', (fid,)).fetchone()
             if row and row['is_detached']:
-                ind_path = os.path.join(app.root_path, f'faculty_{fid}.db')
+                ind_path = os.path.join(DATA_DIR, f'faculty_{fid}.db')
                 if os.path.exists(ind_path):
                     g.db = sqlite3.connect(ind_path, timeout=15)
                     g.db.row_factory = sqlite3.Row
@@ -480,7 +481,7 @@ def create_independent_db(fid):
     """Create an independent database for a detached faculty member.
     Copies all their data and schema from the platform database."""
     platform_db = get_platform_db()
-    ind_db_path = os.path.join(app.root_path, f'faculty_{fid}.db')
+    ind_db_path = os.path.join(DATA_DIR, f'faculty_{fid}.db')
 
     # Remove old independent db if it exists
     if os.path.exists(ind_db_path):
@@ -940,7 +941,7 @@ def send_message(username):
     fid = faculty['id']
     is_detached = pdb.execute('SELECT is_detached FROM faculty WHERE id = ?', (fid,)).fetchone()
     if is_detached and is_detached['is_detached']:
-        ind_path = os.path.join(app.root_path, f'faculty_{fid}.db')
+        ind_path = os.path.join(DATA_DIR, f'faculty_{fid}.db')
         if os.path.exists(ind_path):
             try:
                 ind_db = sqlite3.connect(ind_path, timeout=15)
@@ -1748,7 +1749,7 @@ def manage_database():
     faculty = g.faculty
     fid = faculty['id']
     if is_independent_db():
-        db_path = os.path.join(app.root_path, f'faculty_{fid}.db')
+        db_path = os.path.join(DATA_DIR, f'faculty_{fid}.db')
     else:
         db_path = app.config['DATABASE']
     db_size = os.path.getsize(db_path) if os.path.exists(db_path) else 0
@@ -2004,7 +2005,7 @@ def platform_reset_password(fid):
     pdb.execute('UPDATE faculty SET password_hash = ? WHERE id = ?', (generate_password_hash(final_pass), fid))
     pdb.commit()
     # Also update in the independent database if it exists
-    ind_db_path = os.path.join(app.root_path, f'faculty_{fid}.db')
+    ind_db_path = os.path.join(DATA_DIR, f'faculty_{fid}.db')
     if os.path.exists(ind_db_path):
         ind_db = sqlite3.connect(ind_db_path, timeout=15)
         ind_db.execute('UPDATE faculty SET password_hash = ? WHERE id = ?', (generate_password_hash(final_pass), 1))
@@ -2447,9 +2448,9 @@ def platform_health():
     
     # Independent DBs
     ind_dbs = []
-    for fname in os.listdir(app.root_path):
+    for fname in os.listdir(DATA_DIR):
         if fname.startswith('faculty_') and fname.endswith('.db'):
-            fsize = os.path.getsize(os.path.join(app.root_path, fname))
+            fsize = os.path.getsize(os.path.join(DATA_DIR, fname))
             fid = fname.replace('faculty_', '').replace('.db', '')
             ind_dbs.append({'file': fname, 'size': fsize, 'faculty_id': fid})
     
@@ -2497,7 +2498,7 @@ def platform_backups():
 def platform_create_backup():
     pdb = get_platform_db()
     import shutil
-    backup_dir = os.path.join(app.root_path, 'backups')
+    backup_dir = os.path.join(DATA_DIR, 'backups')
     os.makedirs(backup_dir, exist_ok=True)
     ts = datetime.now().strftime('%Y%m%d_%H%M%S')
     backup_name = f'faculty_connect_backup_{ts}.db'
