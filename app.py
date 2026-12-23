@@ -14,6 +14,7 @@ Features:
 - Activity logging and threat detection
 """
 
+import io
 import os
 import re
 import secrets
@@ -25,7 +26,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from flask import (
     Flask, abort, flash, g, jsonify, redirect,
-    render_template, request, session, send_from_directory,
+    render_template, request, session, send_file, send_from_directory,
     url_for
 )
 
@@ -749,6 +750,19 @@ def admin_required(f):
 def fresh_login_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
+        # Support session: an admin looks at a faculty dashboard, read-only.
+        if session.get('admin_id') and session.get('support_faculty_id'):
+            faculty = get_faculty_by_id(session['support_faculty_id'])
+            if not faculty or faculty['is_detached']:
+                session.pop('support_faculty_id', None)
+                flash('That faculty account is no longer available.', 'warning')
+                return redirect(url_for('platform_faculty_list'))
+            g.faculty = faculty
+            g.support_mode = True
+            if request.method != 'GET':
+                flash('Support sessions are view-only. No changes were made.', 'warning')
+                return redirect(url_for('faculty_dashboard'))
+            return f(*args, **kwargs)
         if 'faculty_id' not in session:
             flash('Please log in.', 'warning')
             return redirect(url_for('login'))
@@ -772,8 +786,13 @@ def index():
         'SELECT id, full_name, designation, department, institution, photo, username, bio '
         'FROM faculty WHERE is_active = 1 ORDER BY full_name'
     ).fetchall()
+    q = request.args.get('q', '').strip()
+    words = q.lower().split()
+    results = [f for f in faculty_list if all(
+        w in ' '.join([f['full_name'], f['designation'] or '', f['department'] or '',
+                       f['institution'] or '']).lower() for w in words)]
     log_activity('page_view', 'Homepage')
-    return render_template('index.html', faculty_list=faculty_list)
+    return render_template('index.html', faculty_list=faculty_list, results=results, q=q)
 
 @app.route('/faculty/<username>')
 def public_profile(username):
@@ -960,10 +979,14 @@ def send_message(username):
 
 @app.route('/uploads/<path:filename>')
 def uploaded_file(filename):
+    if filename.lower().endswith('.sql'):  # old exports are private
+        abort(404)
     return send_from_directory(app.config['UPLOAD_FOLDER'], filename)
 
 @app.route('/download/<path:filename>')
 def download_file(filename):
+    if filename.lower().endswith('.sql'):  # old exports are private
+        abort(404)
     return send_from_directory(app.config['UPLOAD_FOLDER'], filename, as_attachment=True)
 
 # =============================================================================
@@ -1164,6 +1187,11 @@ def edit_profile():
         ]
         updates = {f: request.form.get(f, '').strip() for f in fields}
 
+        new_photo = request.files.get('photo')
+        if new_photo and new_photo.filename and not is_photo(new_photo.filename):
+            flash('The profile photo must be an image (PNG, JPG, GIF or WebP). Nothing was saved.', 'danger')
+            return render_template('faculty/edit_profile.html', faculty={**dict(faculty), **updates})
+
         # Handle photo upload
         if 'remove_photo' in request.form and request.form['remove_photo'] == '1':
             if faculty['photo']:
@@ -1220,6 +1248,15 @@ def edit_profile():
 
     return render_template('faculty/edit_profile.html', faculty=faculty)
 
+def sync_platform_password(new_pass, fid):
+    """Sign-in always reads the platform database, so a migrated faculty
+    member's new password must be saved there too."""
+    if is_independent_db():
+        pdb = get_platform_db()
+        pdb.execute('UPDATE faculty SET password_hash = ? WHERE id = ?',
+                    (generate_password_hash(new_pass), fid))
+        pdb.commit()
+
 @app.route('/dashboard/password', methods=['GET', 'POST'])
 @fresh_login_required
 def change_password():
@@ -1230,15 +1267,15 @@ def change_password():
 
         if not check_password_hash(g.faculty['password_hash'], current):
             flash('Current password is incorrect.', 'danger')
-            return render_template('faculty/change_password.html')
+            return render_template('faculty/change_password.html', faculty=g.faculty)
 
         if len(new_pass) < 6:
             flash('New password must be at least 6 characters.', 'danger')
-            return render_template('faculty/change_password.html')
+            return render_template('faculty/change_password.html', faculty=g.faculty)
 
         if new_pass != confirm:
             flash('New passwords do not match.', 'danger')
-            return render_template('faculty/change_password.html')
+            return render_template('faculty/change_password.html', faculty=g.faculty)
 
         db = get_db()
         db.execute(
@@ -1246,11 +1283,12 @@ def change_password():
             (generate_password_hash(new_pass), g.faculty['id'])
         )
         db.commit()
+        sync_platform_password(new_pass, g.faculty['id'])
         log_activity('password_change', 'Password changed by faculty', 'faculty', g.faculty['id'])
         flash('Password changed successfully.', 'success')
         return redirect(url_for('faculty_dashboard'))
 
-    return render_template('faculty/change_password.html')
+    return render_template('faculty/change_password.html', faculty=g.faculty)
 
 @app.route('/dashboard/reset-password', methods=['POST'])
 @fresh_login_required
@@ -1263,6 +1301,7 @@ def self_reset_password():
         (generate_password_hash(new_pass), faculty['id'])
     )
     db.commit()
+    sync_platform_password(new_pass, faculty['id'])
     log_activity('password_change', 'Password self-reset by faculty', 'faculty', faculty['id'])
     flash(f'Your password has been reset. New password: {new_pass}. Save this somewhere safe.', 'success')
     return redirect(url_for('faculty_dashboard'))
@@ -1707,6 +1746,144 @@ def manage_resources():
     ).fetchall()
     return render_template('faculty/manage_resources.html', faculty=g.faculty, items=items)
 
+# =============================================================================
+# Faculty Dashboard - Edit any content item
+# =============================================================================
+
+# kind: (table, page title, list page, fields). A field is
+# (column, label, input type, required, options)
+EDITABLE = {
+    'qualification': ('qualifications', 'Qualification', 'manage_qualifications', [
+        ('degree', 'Degree', 'text', True, None),
+        ('specialization', 'Specialization', 'text', False, None),
+        ('university', 'University', 'text', False, None),
+        ('year_of_passing', 'Year of Passing', 'text', False, None),
+        ('certificate_photo', 'Replace Certificate Photo', 'photo', False, None)]),
+    'research': ('research_interests', 'Research Area', 'manage_research', [
+        ('title', 'Title', 'text', True, None),
+        ('description', 'Description', 'textarea', False, None)]),
+    'achievement': ('achievements', 'Achievement', 'manage_achievements', [
+        ('title', 'Title', 'text', True, None),
+        ('category', 'Category', 'select', True, [
+            ('award', 'Award'), ('patent', 'Patent'), ('grant', 'Grant'),
+            ('recognition', 'Recognition'), ('fellowship', 'Fellowship')]),
+        ('year', 'Year', 'text', False, None),
+        ('description', 'Description', 'textarea', False, None),
+        ('certificate_photo', 'Replace Certificate Photo', 'photo', False, None)]),
+    'publication': ('publications', 'Publication', 'manage_publications', [
+        ('title', 'Paper Title', 'text', True, None),
+        ('authors', 'Authors', 'text', False, None),
+        ('pub_type', 'Type', 'select', True, [
+            ('journal', 'Journal Article'), ('conference', 'Conference Paper'),
+            ('book', 'Book'), ('chapter', 'Book Chapter'), ('preprint', 'Preprint')]),
+        ('journal', 'Journal / Conference', 'text', False, None),
+        ('year', 'Year', 'text', False, None),
+        ('doi', 'DOI', 'text', False, None),
+        ('url', 'URL', 'url', False, None),
+        ('abstract', 'Abstract', 'textarea', False, None)]),
+    'course': ('courses', 'Course', 'manage_courses', [
+        ('name', 'Course Name', 'text', True, None),
+        ('code', 'Course Code', 'text', False, None),
+        ('semester', 'Semester', 'text', False, None),
+        ('schedule', 'Schedule', 'text', False, None),
+        ('description', 'Description', 'textarea', False, None)]),
+    'material': ('course_materials', 'Course Material', 'manage_materials', [
+        ('title', 'Title', 'text', True, None),
+        ('description', 'Description', 'text', False, None)]),
+    'student': ('students', 'Student', 'manage_students', [
+        ('name', 'Name', 'text', True, None),
+        ('program', 'Program', 'select', True, [
+            ('Ph.D.', 'Ph.D.'), ('M.Tech', 'M.Tech'), ('M.S.', 'M.S.'), ('B.Tech', 'B.Tech')]),
+        ('research_topic', 'Research Topic', 'text', False, None),
+        ('status', 'Status', 'select', True, [('ongoing', 'Ongoing'), ('completed', 'Completed')]),
+        ('start_year', 'Start Year', 'text', False, None),
+        ('email', 'Email', 'email', False, None)]),
+    'project': ('projects', 'Project', 'manage_projects', [
+        ('title', 'Title', 'text', True, None),
+        ('description', 'Description', 'textarea', False, None),
+        ('funding_agency', 'Funding Agency', 'text', False, None),
+        ('amount', 'Amount', 'text', False, None),
+        ('status', 'Status', 'select', True, [('ongoing', 'Ongoing'), ('completed', 'Completed')]),
+        ('start_year', 'Start Year', 'text', False, None),
+        ('end_year', 'End Year', 'text', False, None)]),
+    'announcement': ('announcements', 'Announcement', 'manage_announcements', [
+        ('title', 'Title', 'text', True, None),
+        ('content', 'Content', 'textarea', True, None),
+        ('is_important', 'Mark as important', 'checkbox', False, None)]),
+    'resource': ('resources', 'Resource', 'manage_resources', [
+        ('title', 'Title', 'text', True, None),
+        ('description', 'Description', 'text', False, None),
+        ('resource_type', 'Type', 'select', True, [
+            ('pdf', 'PDF Document'), ('video', 'Video (link)'),
+            ('ppt', 'Presentation (PPT/PPTX)'), ('doc', 'Document (DOC/DOCX)'),
+            ('notes', 'Lecture Notes'), ('assignment', 'Assignment'), ('other', 'Other File')]),
+        ('url', 'URL', 'url', False, None)]),
+}
+
+@app.route('/dashboard/edit/<kind>/<int:item_id>', methods=['GET', 'POST'])
+@fresh_login_required
+def edit_item(kind, item_id):
+    if kind not in EDITABLE:
+        abort(404)
+    table, label, list_page, fields = EDITABLE[kind]
+    db = get_db()
+    fid = g.faculty['id']
+    # The faculty_id check stops one member from editing another's content.
+    item = db.execute(f'SELECT * FROM {table} WHERE id = ? AND faculty_id = ?', (item_id, fid)).fetchone()
+    if not item:
+        abort(404)
+    if kind == 'material':
+        back = url_for(list_page, course_id=item['course_id'])
+    else:
+        back = url_for(list_page)
+
+    values = dict(item)
+    if request.method == 'POST':
+        updates, errors, photo = {}, [], None
+        for column, name, ftype, required, options in fields:
+            if ftype == 'photo':
+                f = request.files.get(column)
+                if f and f.filename:
+                    if is_photo(f.filename):
+                        photo = f
+                    else:
+                        errors.append('The certificate must be an image file.')
+                continue
+            if ftype == 'checkbox':
+                updates[column] = 1 if request.form.get(column) else 0
+                continue
+            value = request.form.get(column, '').strip()
+            if required and not value:
+                errors.append(f'{name} is required.')
+            elif ftype == 'select' and value != item[column] and value not in dict(options):
+                errors.append(f'Please choose a valid option for {name}.')
+            updates[column] = value
+        if kind == 'resource' and not item['file_path'] and not updates['url']:
+            errors.append('A resource without a file needs a URL.')
+
+        if not errors:
+            if photo:
+                saved = save_upload(photo, 'certificates')
+                if saved:
+                    updates['certificate_photo'] = saved
+            set_clause = ', '.join(f'{c} = ?' for c in updates)
+            db.execute(f'UPDATE {table} SET {set_clause} WHERE id = ? AND faculty_id = ?',
+                       list(updates.values()) + [item_id, fid])
+            db.commit()
+            if 'certificate_photo' in updates and item['certificate_photo']:
+                old = os.path.join(app.config['UPLOAD_FOLDER'], 'certificates', item['certificate_photo'])
+                if os.path.exists(old):
+                    os.remove(old)
+            log_activity('content_edit', f'Edited {label.lower()} id={item_id}', 'faculty', fid)
+            flash(f'{label} updated.', 'success')
+            return redirect(back)
+        for e in errors:
+            flash(e, 'danger')
+        values.update(updates)
+
+    return render_template('faculty/edit_item.html', faculty=g.faculty, label=label,
+                           fields=fields, values=values, back=back)
+
 @app.route('/dashboard/verify-email', methods=['POST'])
 @fresh_login_required
 def send_verification_code():
@@ -1793,12 +1970,10 @@ def manage_database():
                 except Exception:
                     pass
             sql_content = '\n'.join(sql_lines)
-            export_path = os.path.join(app.config['UPLOAD_FOLDER'], f'export_{fid}.sql')
-            with open(export_path, 'w', encoding='utf-8') as f:
-                f.write(sql_content)
             log_activity('data_export', f'Faculty exported their data as SQL', 'faculty', fid)
-            return send_from_directory(app.config['UPLOAD_FOLDER'], f'export_{fid}.sql', as_attachment=True,
-                                      download_name=f'{faculty["username"]}_export.sql')
+            return send_file(io.BytesIO(sql_content.encode('utf-8')), as_attachment=True,
+                             mimetype='application/sql',
+                             download_name=f'{faculty["username"]}_export.sql')
 
         elif action == 'request_migration':
             existing = pdb.execute(
@@ -1865,7 +2040,7 @@ def view_messages():
     db = get_db()
     fid = g.faculty['id']
     mid = request.args.get('read')
-    if mid:
+    if mid and not g.get('support_mode'):
         db.execute('UPDATE messages SET is_read = 1 WHERE id=? AND faculty_id=?', (mid, fid))
         db.commit()
         # Also mark as read in the platform DB
@@ -2611,7 +2786,11 @@ def platform_support_session(fid):
     if faculty['is_detached']:
         flash('Cannot start support session for a detached faculty member.', 'danger')
         return redirect(url_for('platform_faculty_list'))
-    reason = request.form.get('reason', 'Admin support session')
+    reason = request.form.get('reason', '').strip()
+    if not reason:
+        flash('Please give a reason for the support session.', 'danger')
+        return redirect(url_for('platform_user_detail', fid=fid))
+    session.pop('faculty_id', None)
     session['support_faculty_id'] = fid
     session['support_started'] = datetime.now().isoformat()
     session['support_reason'] = reason
@@ -2624,8 +2803,8 @@ def platform_support_session(fid):
 def platform_exit_support():
     fid = session.pop('support_faculty_id', None)
     session.pop('support_started', None)
-    session.pop('support_reason', None)
-    log_activity('support_session_ended', f'Admin support session ended for faculty id={fid}', 'platform_admin', session.get('admin_id', 0))
+    reason = session.pop('support_reason', '')
+    log_activity('support_session_ended', f'Admin support session ended for faculty id={fid} (reason: {reason})', 'platform_admin', session.get('admin_id', 0))
     flash('Support session ended.', 'info')
     return redirect(url_for('platform_faculty_list'))
 
