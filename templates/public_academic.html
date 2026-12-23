@@ -91,7 +91,7 @@
                 <div style="width: 90px; height: 90px; border-radius: 50%; background: rgba(255,255,255,0.15); display: flex; align-items: center; justify-content: center; font-size: 2.2rem; font-weight: 700; flex-shrink: 0; border: 3px solid rgba(255,255,255,0.2);">{{ faculty.full_name[0] }}</div>
                 {% endif %}
                 <div>
-                    <h1 style="font-size: 1.6rem; margin-bottom: 0.25rem;">{{ faculty.full_name }}</h1>
+                    <h1 style="color: white; font-size: 1.6rem; margin-bottom: 0.25rem;">{{ faculty.full_name }}</h1>
                     <div class="designation" style="font-size: 1rem;">{{ faculty.designation }}</div>
                     <div class="department" style="font-size: 0.9rem;">{{ faculty.department }}</div>
                     {% if faculty.institution %}<div style="opacity: 0.7; font-size: 0.85rem;">{{ faculty.institution }}</div>{% endif %}
@@ -169,7 +169,7 @@
     {% endif %}
 
     <!-- Research Summary -->
-    {% if faculty.research_summary %}
+    {% if faculty.research_summary or research %}
     <section class="section" id="research-summary" style="background: #f7fafc;">
         <div class="container">
             <div class="section-title">
@@ -177,7 +177,8 @@
                 Research Interests
             </div>
             <div style="display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1.5rem;">
-                {% for area in faculty.research_summary.split(',') %}
+                {% set areas = (faculty.research_summary or '').split(',')|map('trim')|select|list %}
+                {% for area in (areas + research|map(attribute='title')|list)|unique %}
                 <span style="background: #ebf8ff; color: #2b6cb0; padding: 0.5rem 1rem; border-radius: 20px; font-size: 0.9rem; font-weight: 500;">{{ area.strip() }}</span>
                 {% endfor %}
             </div>

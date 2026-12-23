@@ -82,6 +82,33 @@
         </div>
     </section>
 
+    <!-- Faculty Directory -->
+    <section id="directory" style="padding: 3.5rem 0 1rem;">
+        <div class="container">
+            <div class="text-center mb-3"><h2 class="section-title" style="border-bottom: none; display: inline-block;">Find a Faculty Member</h2></div>
+            <form method="GET" action="{{ url_for('index') }}#directory" role="search" style="display: flex; gap: 0.5rem; max-width: 560px; margin: 0 auto 1.5rem;">
+                <input type="search" name="q" value="{{ q }}" class="form-control" placeholder="Search by name, department or institution" aria-label="Search faculty">
+                <button type="submit" class="btn btn-primary">Search</button>
+                {% if q %}<a href="{{ url_for('index') }}#directory" class="btn btn-outline">Clear</a>{% endif %}
+            </form>
+            {% if results %}
+            <div class="grid-3">
+                {% for f in results %}
+                <a href="{{ url_for('public_profile', username=f.username) }}" class="card directory-card" style="display: flex; gap: 1rem; align-items: center; padding: 1.25rem; text-decoration: none; color: inherit;">
+                    {% if f.photo %}<img src="{{ url_for('uploaded_file', filename='photos/' + f.photo) }}" alt="" style="width: 52px; height: 52px; border-radius: 50%; object-fit: cover; flex-shrink: 0;">
+                    {% else %}<span style="width: 52px; height: 52px; border-radius: 50%; background: var(--primary); color: white; display: flex; align-items: center; justify-content: center; font-weight: 700; flex-shrink: 0;">{{ f.full_name.replace('Dr. ', '')[0]|upper }}</span>{% endif %}
+                    <span style="min-width: 0;"><strong style="display: block; color: var(--primary);">{{ f.full_name }}</strong>
+                    <span style="display: block; font-size: 0.85rem; color: var(--gray-600);">{{ f.designation }}</span>
+                    <span style="display: block; font-size: 0.8rem; color: var(--gray-500);">{{ f.department }}</span></span>
+                </a>
+                {% endfor %}
+            </div>
+            {% else %}
+            <div class="empty-state"><h3>{% if q %}No faculty match &ldquo;{{ q }}&rdquo;{% else %}No faculty have joined yet{% endif %}</h3></div>
+            {% endif %}
+        </div>
+    </section>
+
     <!-- What You Can Create -->
     <section style="padding: 4rem 0;">
         <div class="container">
