@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Edit {{ label }} - FacultyConnect</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <nav class="navbar"><div class="container"><a href="{{ url_for('faculty_dashboard') }}" class="navbar-brand">FacultyConnect</a><ul class="navbar-nav"><li><a href="{{ url_for('logout') }}">Logout</a></li></ul></div></nav>
+    <div class="dashboard-layout">
+        {% set active_page = '' %}
+        {% include 'faculty/_sidebar.html' %}
+        <main class="dashboard-content">
+            <h1 style="font-size: 1.5rem; margin-bottom: 0.5rem;">Edit {{ label }}</h1>
+            <p style="color: #718096; font-size: 0.9rem; margin-bottom: 1.5rem;">Change the details below and save. Your public page updates straight away.</p>
+            {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}{% for category, message in messages %}<div class="flash flash-{{ category }}">{{ message }}</div>{% endfor %}{% endif %}{% endwith %}
+
+            <div class="card">
+                <form method="POST" enctype="multipart/form-data">
+                    {% for column, name, ftype, required, options in fields %}
+                    <div class="form-group">
+                        {% if ftype == 'checkbox' %}
+                        <label style="display: flex; align-items: center; gap: 0.5rem;"><input type="checkbox" name="{{ column }}" value="1" {{ 'checked' if values[column] }}> {{ name }}</label>
+                        {% else %}
+                        <label for="{{ column }}">{{ name }}</label>
+                        {% if ftype == 'textarea' %}
+                        <textarea id="{{ column }}" name="{{ column }}" class="form-control" rows="4" {{ 'required' if required }}>{{ values[column] or '' }}</textarea>
+                        {% elif ftype == 'select' %}
+                        <select id="{{ column }}" name="{{ column }}" class="form-control">
+                            {% if values[column] and values[column] not in options|map(attribute=0)|list %}<option value="{{ values[column] }}" selected>{{ values[column] }}</option>{% endif %}
+                            {% for v, text in options %}<option value="{{ v }}" {{ 'selected' if values[column] == v }}>{{ text }}</option>{% endfor %}
+                        </select>
+                        {% elif ftype == 'photo' %}
+                        <input type="file" id="{{ column }}" name="{{ column }}" class="form-control" accept="image/*">
+                        {% else %}
+                        <input type="{{ ftype }}" id="{{ column }}" name="{{ column }}" class="form-control" value="{{ values[column] or '' }}" {{ 'required' if required }}>
+                        {% endif %}
+                        {% endif %}
+                    </div>
+                    {% endfor %}
+                    <button type="submit" class="btn btn-primary">Save Changes</button>
+                    <a href="{{ back }}" class="btn btn-outline">Cancel</a>
+                </form>
+            </div>
+        </main>
+    </div>
+
+    <!-- Mobile Sidebar Toggle -->
+    <button class="mobile-sidebar-toggle" onclick="toggleSidebar()" aria-label="Toggle menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+    </button>
+
+    <script>
+    function toggleSidebar() {
+        var sidebar = document.getElementById('sidebar');
+        var overlay = document.getElementById('sidebarOverlay');
+        sidebar.classList.toggle('mobile-open');
+        overlay.classList.toggle('active');
+    }
+    </script>
+</body>
+</html>

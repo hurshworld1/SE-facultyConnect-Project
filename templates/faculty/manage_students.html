@@ -76,6 +76,7 @@
                         <td>{{ s.start_year }}</td>
                         <td class="table-actions">
                             <span class="status-{{ 'active' if s.is_published else 'inactive' }}">{{ 'V' if s.is_published else 'H' }}</span>
+                            <a href="{{ url_for('edit_item', kind='student', item_id=s.id) }}" class="btn btn-sm btn-outline">Edit</a>
                             <form method="POST" style="display: inline;"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="{{ s.id }}"><button type="submit" class="btn btn-sm btn-outline">{{ 'Hide' if s.is_published else 'Show' }}</button></form>
                             <form method="POST" style="display: inline;" onsubmit="return confirm('Delete?')"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ s.id }}"><button type="submit" class="btn btn-sm btn-danger">Delete</button></form>
                         </td>

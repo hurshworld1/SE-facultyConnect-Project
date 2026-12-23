@@ -54,6 +54,7 @@
                         <div style="font-size: 0.75rem; color: #a0aec0;">Uploaded {{ m.uploaded_at[:10] }}</div>
                     </div>
                     <a href="{{ url_for('download_file', filename='materials/' + m.file_path) }}" class="btn btn-sm btn-primary">Download</a>
+                    <a href="{{ url_for('edit_item', kind='material', item_id=m.id) }}" class="btn btn-sm btn-outline">Edit</a>
                     <form method="POST" style="display: inline;" onsubmit="return confirm('Delete this material?')">
                         <input type="hidden" name="action" value="delete">
                         <input type="hidden" name="id" value="{{ m.id }}">

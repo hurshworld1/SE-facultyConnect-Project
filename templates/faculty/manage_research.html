@@ -42,6 +42,7 @@
                     </div>
                     <div style="display: flex; align-items: center; gap: 0.5rem;">
                         <span class="status-{{ 'active' if r.is_published else 'inactive' }}">{{ 'Visible' if r.is_published else 'Hidden' }}</span>
+                        <a href="{{ url_for('edit_item', kind='research', item_id=r.id) }}" class="btn btn-sm btn-outline">Edit</a>
                         <form method="POST" style="display: inline;"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="{{ r.id }}"><button type="submit" class="btn btn-sm btn-outline">{{ 'Hide' if r.is_published else 'Show' }}</button></form>
                         <form method="POST" style="display: inline;" onsubmit="return confirm('Delete?')"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ r.id }}"><button type="submit" class="btn btn-sm btn-danger">Delete</button></form>
                     </div>

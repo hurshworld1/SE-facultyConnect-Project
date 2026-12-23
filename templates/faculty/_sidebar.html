@@ -91,4 +91,9 @@
         </a></li>
     </ul>
 </aside>
-<div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
+<div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>{% if g.support_mode %}
+<div role="status" style="position: fixed; left: 0; right: 0; bottom: 0; z-index: 2000; background: #975a16; color: white; padding: 0.6rem 1rem; display: flex; gap: 1rem; justify-content: center; align-items: center; font-size: 0.9rem;">
+    <span>Support session: viewing as <strong>{{ faculty.full_name }}</strong> (view only)</span>
+    <form method="POST" action="{{ url_for('platform_exit_support') }}" style="margin: 0;"><button type="submit" class="btn btn-sm" style="background: white; color: #975a16;">Exit</button></form>
+</div>
+{% endif %}
